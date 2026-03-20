@@ -1,0 +1,36 @@
+[project]
+name = "sticker-downloader"
+version = "0.1.0"
+description = "Telegram sticker download bot"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydantic-settings>=2.8.1",
+    "pytelegrambotapi>=4.26.0",
+    "pillow>=11.1.0",
+    "imageio>=2.37.0",
+    "rlottie-python>=1.3.8",
+    "requests>=2.32.3",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.3.5",
+    "pytest-cov>=6.0.0",
+    "ruff>=0.11.0",
+]
+
+[build-system]
+requires = ["hatchling>=1.27.0"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/sticker_downloader"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+
+[tool.mypy]
+ignore_missing_imports = true
+

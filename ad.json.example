@@ -1,0 +1,20 @@
+{
+  "max_shown": 2,
+  "ads": [
+    {
+      "title": "Ad 1 - 100% Probability",
+      "url": "https://example.com/ad1",
+      "probability": 1.0
+    },
+    {
+      "title": "Ad 2 - 50% Probability",
+      "url": "https://example.com/ad2",
+      "probability": 0.5
+    },
+    {
+      "title": "Ad 3 - 20% Probability",
+      "url": "https://example.com/ad3",
+      "probability": 0.2
+    }
+  ]
+}
