@@ -1,4 +1,6 @@
 import logging
+import threading
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from telebot import TeleBot, apihelper
@@ -118,6 +120,7 @@ class StickerBot:
 
             self.bot.delete_message(chat_id, call.message.message_id)
             self.db.increment_pack(chat_id)
+            self.db.record_pack_call(chat_id)
             self.db.end_pack_session(chat_id)
             self.pack_manager.cleanup_user(chat_id)
 
@@ -200,6 +203,7 @@ class StickerBot:
                 )
             else:
                 total_downloads = self.db.increment_download(chat_id)
+                self.db.record_call(chat_id)
                 self._send_files(
                     target_message, files_to_send, sticker.set_name, total_downloads
                 )
@@ -235,6 +239,7 @@ class StickerBot:
         markup = InlineKeyboardMarkup()
         for ad in ads:
             markup.add(InlineKeyboardButton(text=ad["title"], url=ad["url"]))
+            self.db.record_ad_trigger(ad["title"])
         return markup
 
     def _send_files(
@@ -294,6 +299,63 @@ class StickerBot:
                         reply_to_message_id=message.message_id,
                     )
 
+    def _start_daily_report_scheduler(self) -> None:
+        """Start a background thread that sends daily report at 23:55."""
+        if not self.settings.report_chat_id:
+            return
+
+        def _schedule_loop() -> None:
+            while True:
+                now = datetime.now()
+                # Schedule for 23:55 today (or tomorrow if already past)
+                target = now.replace(hour=23, minute=55, second=0, microsecond=0)
+                if now >= target:
+                    target += timedelta(days=1)
+                wait_seconds = (target - now).total_seconds()
+                logger.info(
+                    "Daily report scheduled in %.0f seconds", wait_seconds
+                )
+                threading.Event().wait(timeout=wait_seconds)
+                try:
+                    self._send_daily_report()
+                except Exception as e:
+                    logger.error("Failed to send daily report: %s", e)
+
+        thread = threading.Thread(target=_schedule_loop, daemon=True)
+        thread.start()
+
+    def _send_daily_report(self) -> None:
+        """Send daily stats report to the configured chat."""
+        report = self.db.get_daily_report()
+        date = report["date"]
+        total = report["total_calls"]
+        packs = report["total_packs"]
+        users = report["unique_users"]
+        ad_triggers = report["ad_triggers"]
+
+        lines = [
+            f"📊 每日报告 - {date}",
+            f"",
+            f"👤 活跃用户数: {users}",
+            f"📥 贴纸下载次数: {total}",
+            f"📦 打包下载次数: {packs}",
+            f"📨 总调用次数: {total + packs}",
+        ]
+
+        if ad_triggers:
+            lines.append("")
+            lines.append("📣 广告触发统计:")
+            for title, count in ad_triggers.items():
+                lines.append(f"  • {title}: {count} 次")
+        else:
+            lines.append("")
+            lines.append("📣 今日无广告触发")
+
+        text = "\n".join(lines)
+        self.bot.send_message(self.settings.report_chat_id, text)
+        logger.info("Daily report sent to %s", self.settings.report_chat_id)
+
     def run(self) -> None:
         logger.info("Sticker Bot started")
+        self._start_daily_report_scheduler()
         self.bot.infinity_polling(skip_pending=True)

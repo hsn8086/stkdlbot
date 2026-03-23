@@ -22,6 +22,9 @@ class Settings(BaseSettings):
     # 机器人用户名，用于在消息结尾显示
     bot_username: str = "@nya_sticker_downloader_bot"
 
+    # 日报发送目标 chat_id（为空则不发送日报）
+    report_chat_id: int | None = None
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

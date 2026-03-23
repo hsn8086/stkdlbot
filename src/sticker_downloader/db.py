@@ -29,6 +29,32 @@ class Database:
                     total_size INTEGER DEFAULT 0
                 )
             """)
+            # Daily aggregate stats
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS daily_stats (
+                    date TEXT PRIMARY KEY,
+                    total_calls INTEGER DEFAULT 0,
+                    total_packs INTEGER DEFAULT 0,
+                    unique_users INTEGER DEFAULT 0
+                )
+            """)
+            # Ad trigger tracking
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS ad_triggers (
+                    date TEXT,
+                    ad_title TEXT,
+                    trigger_count INTEGER DEFAULT 0,
+                    PRIMARY KEY (date, ad_title)
+                )
+            """)
+            # Track unique users per day
+            conn.execute("""
+                CREATE TABLE IF NOT EXISTS daily_users (
+                    date TEXT,
+                    chat_id INTEGER,
+                    PRIMARY KEY (date, chat_id)
+                )
+            """)
             conn.commit()
 
     def _get_today_date(self) -> str:
@@ -146,3 +172,88 @@ class Database:
         with sqlite3.connect(self.db_path) as conn:
             conn.execute("DELETE FROM pack_sessions WHERE chat_id = ?", (chat_id,))
             conn.commit()
+
+    def record_call(self, chat_id: int) -> None:
+        """Record a bot call for daily stats."""
+        today = self._get_today_date()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO daily_stats (date, total_calls) VALUES (?, 1)
+                ON CONFLICT(date) DO UPDATE SET total_calls = total_calls + 1
+                """,
+                (today,),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO daily_users (date, chat_id) VALUES (?, ?)",
+                (today, chat_id),
+            )
+            conn.commit()
+
+    def record_pack_call(self, chat_id: int) -> None:
+        """Record a pack download for daily stats."""
+        today = self._get_today_date()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO daily_stats (date, total_packs) VALUES (?, 1)
+                ON CONFLICT(date) DO UPDATE SET total_packs = total_packs + 1
+                """,
+                (today,),
+            )
+            conn.execute(
+                "INSERT OR IGNORE INTO daily_users (date, chat_id) VALUES (?, ?)",
+                (today, chat_id),
+            )
+            conn.commit()
+
+    def record_ad_trigger(self, ad_title: str) -> None:
+        """Record an ad trigger for daily stats."""
+        today = self._get_today_date()
+        with sqlite3.connect(self.db_path) as conn:
+            conn.execute(
+                """
+                INSERT INTO ad_triggers (date, ad_title, trigger_count) VALUES (?, ?, 1)
+                ON CONFLICT(date, ad_title) DO UPDATE SET trigger_count = trigger_count + 1
+                """,
+                (today, ad_title),
+            )
+            conn.commit()
+
+    def get_daily_report(self, date: str | None = None) -> dict:
+        """Get daily report data for the given date (defaults to today)."""
+        if date is None:
+            date = self._get_today_date()
+        with sqlite3.connect(self.db_path) as conn:
+            cursor = conn.cursor()
+
+            # Get aggregate stats
+            cursor.execute(
+                "SELECT total_calls, total_packs FROM daily_stats WHERE date = ?",
+                (date,),
+            )
+            row = cursor.fetchone()
+            total_calls = row[0] if row else 0
+            total_packs = row[1] if row else 0
+
+            # Get unique user count
+            cursor.execute(
+                "SELECT COUNT(*) FROM daily_users WHERE date = ?",
+                (date,),
+            )
+            unique_users = cursor.fetchone()[0]
+
+            # Get ad triggers
+            cursor.execute(
+                "SELECT ad_title, trigger_count FROM ad_triggers WHERE date = ?",
+                (date,),
+            )
+            ad_stats = {r[0]: r[1] for r in cursor.fetchall()}
+
+            return {
+                "date": date,
+                "total_calls": total_calls,
+                "total_packs": total_packs,
+                "unique_users": unique_users,
+                "ad_triggers": ad_stats,
+            }
