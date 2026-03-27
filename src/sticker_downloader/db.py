@@ -2,11 +2,13 @@ import sqlite3
 import time
 from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 
 class Database:
-    def __init__(self, data_dir: str | Path) -> None:
+    def __init__(self, data_dir: str | Path, timezone: ZoneInfo | None = None) -> None:
         self.db_path = Path(data_dir) / "bot.db"
+        self.timezone = timezone
         self._init_db()
 
     def _init_db(self) -> None:
@@ -58,7 +60,7 @@ class Database:
             conn.commit()
 
     def _get_today_date(self) -> str:
-        return datetime.now().strftime("%Y-%m-%d")
+        return datetime.now(self.timezone).strftime("%Y-%m-%d")
 
     def _reset_daily_if_needed(self, conn: sqlite3.Connection, chat_id: int) -> None:
         today = self._get_today_date()
@@ -102,7 +104,7 @@ class Database:
             self._reset_daily_if_needed(conn, chat_id)
             conn.execute(
                 """
-                UPDATE users 
+                UPDATE users
                 SET total_downloads = total_downloads + 1,
                     daily_downloads = daily_downloads + 1
                 WHERE chat_id = ?

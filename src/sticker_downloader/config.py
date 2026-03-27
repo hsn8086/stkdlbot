@@ -25,6 +25,9 @@ class Settings(BaseSettings):
     # 日报发送目标 chat_id（为空则不发送日报）
     report_chat_id: int | None = None
 
+    # 日报调度时区，避免容器默认 UTC 导致触发时间偏移
+    report_timezone: str = "Asia/Shanghai"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

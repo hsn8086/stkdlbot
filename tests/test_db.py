@@ -1,4 +1,9 @@
+from datetime import datetime
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
 import pytest
+
 from sticker_downloader.db import Database
 
 
@@ -86,3 +91,16 @@ def test_daily_report_empty(temp_db):
     assert report["total_packs"] == 0
     assert report["unique_users"] == 0
     assert report["ad_triggers"] == {}
+
+
+def test_db_uses_configured_timezone_for_dates(tmp_path):
+    class FixedDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            assert tz == ZoneInfo("Asia/Shanghai")
+            return datetime(2026, 3, 27, 0, 30, tzinfo=tz)
+
+    db = Database(tmp_path, ZoneInfo("Asia/Shanghai"))
+
+    with patch("sticker_downloader.db.datetime", FixedDateTime):
+        assert db._get_today_date() == "2026-03-27"

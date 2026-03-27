@@ -2,13 +2,15 @@ import logging
 import threading
 from datetime import datetime, timedelta
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from telebot import TeleBot, apihelper
 from telebot.types import (
+    BotCommand,
+    CallbackQuery,
     InlineKeyboardButton,
     InlineKeyboardMarkup,
     Message,
-    CallbackQuery,
 )
 
 from .ads import AdManager
@@ -23,16 +25,25 @@ logger = logging.getLogger(__name__)
 class StickerBot:
     def __init__(self, settings: Settings) -> None:
         self.settings = settings
+        try:
+            self.report_tz = ZoneInfo(self.settings.report_timezone)
+        except ZoneInfoNotFoundError:
+            logger.warning(
+                "Invalid report timezone %s, falling back to UTC",
+                self.settings.report_timezone,
+            )
+            self.report_tz = ZoneInfo("UTC")
         self._configure_proxy()
         self._configure_api_url()
         self.bot = TeleBot(self.settings.telegram_bot_token)
-        self.db = Database(self.settings.get_data_dir())
+        self.db = Database(self.settings.get_data_dir(), self.report_tz)
         self.ad_manager = AdManager("ad.json")
         self.pack_manager = PackManager(self.settings.get_data_dir())
 
         self.temp_dir = self.settings.get_data_dir() / "temp"
         self.temp_dir.mkdir(parents=True, exist_ok=True)
 
+        self._register_commands()
         self._setup_handlers()
 
     def _configure_proxy(self) -> None:
@@ -57,6 +68,19 @@ class StickerBot:
                 "• 群聊回复表情并发送 /download：提取该表情\n"
             )
             self.bot.reply_to(message, text)
+
+        @self.bot.message_handler(commands=["report"])
+        def handle_report(message: Message) -> None:
+            if not self.settings.report_chat_id:
+                self.bot.reply_to(message, "❌ 未配置日报接收目标")
+                return
+
+            if message.chat.id != self.settings.report_chat_id:
+                self.bot.reply_to(message, "❌ 你无权手动触发日报")
+                return
+
+            self._send_daily_report()
+            self.bot.reply_to(message, "✅ 已手动发送日报")
 
         @self.bot.message_handler(commands=["pack"], chat_types=["private"])
         def handle_pack_start(message: Message) -> None:
@@ -136,6 +160,19 @@ class StickerBot:
                 self.bot.reply_to(message, "❌ 请回复一个表情")
                 return
             self._handle_sticker(message.reply_to_message, message)
+
+    def _register_commands(self) -> None:
+        commands = [
+            BotCommand("start", "显示帮助信息"),
+            BotCommand("help", "显示帮助信息"),
+            BotCommand("pack", "开始打包下载模式"),
+            BotCommand("download", "在群里回复贴纸后下载"),
+        ]
+
+        if self.settings.report_chat_id:
+            commands.append(BotCommand("report", "手动发送日报"))
+
+        self.bot.set_my_commands(commands)
 
     def _handle_sticker(
         self, sticker_message: Message, target_message: Message
@@ -304,29 +341,34 @@ class StickerBot:
         if not self.settings.report_chat_id:
             return
 
+        logger.info(
+            "Daily report enabled for chat %s at 23:55 (%s)",
+            self.settings.report_chat_id,
+            self.settings.report_timezone,
+        )
+
         def _schedule_loop() -> None:
             while True:
-                now = datetime.now()
+                now = datetime.now(self.report_tz)
                 # Schedule for 23:55 today (or tomorrow if already past)
                 target = now.replace(hour=23, minute=55, second=0, microsecond=0)
                 if now >= target:
                     target += timedelta(days=1)
                 wait_seconds = (target - now).total_seconds()
-                logger.info(
-                    "Daily report scheduled in %.0f seconds", wait_seconds
-                )
+                logger.info("Daily report scheduled in %.0f seconds", wait_seconds)
                 threading.Event().wait(timeout=wait_seconds)
                 try:
                     self._send_daily_report()
                 except Exception as e:
-                    logger.error("Failed to send daily report: %s", e)
+                    logger.exception("Failed to send daily report: %s", e)
 
         thread = threading.Thread(target=_schedule_loop, daemon=True)
         thread.start()
 
     def _send_daily_report(self) -> None:
         """Send daily stats report to the configured chat."""
-        report = self.db.get_daily_report()
+        report_date = datetime.now(self.report_tz).strftime("%Y-%m-%d")
+        report = self.db.get_daily_report(report_date)
         date = report["date"]
         total = report["total_calls"]
         packs = report["total_packs"]
